@@ -1,0 +1,377 @@
+PARSER_BEGIN(Lovelace)
+
+import ast.*; // Importa as classes da árvore sintática [cite: 12]
+import java.io.*;
+import java.util.ArrayList;
+
+public class Lovelace {
+    public static void main(String args[]) throws Exception {
+        // Verifica se o arquivo de entrada foi passado [cite: 15]
+        if (args.length < 1) {
+            System.out.println("Uso: java Lovelace <arquivo_entrada>");
+            return;
+        }
+
+        try {
+            // Abre o arquivo Lovelace passado por linha de comando [cite: 17]
+            FileInputStream fs = new FileInputStream(new File(args[0]));
+
+            // Instancia o parser da linguagem Lovelace [cite: 21]
+            Lovelace parser = new Lovelace(fs);
+
+            // Chama a primeira regra (LOVELACE) que devolve a árvore sintática [cite: 24]
+            Prog arvore = parser.Lovelace();
+
+            // Passa a árvore para o gerador de código para gerar o arquivo C [cite: 25, 26]
+            geraCodigo(arvore, args[0]);
+
+            System.out.println("Compilação concluída com sucesso!");
+
+        } catch (FileNotFoundException e) {
+            System.err.println("Arquivo não encontrado: " + args[0]);
+        } catch (ParseException e) {
+            System.err.println("Erro de sintaxe: " + e.getMessage());
+        }
+    }
+
+    // Passo 4: Gerador de Código C corrigido
+    public static void geraCodigo(Prog prog, String arquivo) {
+        try {
+            String nomeSaida = arquivo.replace(".love", "") + ".c";
+            PrintWriter out = new PrintWriter(new FileWriter(nomeSaida));
+
+            out.println("#include <stdio.h>");
+            out.println("#include <stdbool.h>");
+            out.println();
+
+            // 1. Protótipos das Funções [cite: 34, 56]
+            for (Fun f : prog.fun) {
+                StringBuilder paramsStr = new StringBuilder();
+                for (int i = 0; i < f.params.size(); i++) {
+                    ParamFormalFun p = f.params.get(i);
+                    
+                    paramsStr.append(mapearTipo(p.var)).append(" ").append(p.type);
+                    // paramsStr.append(mapearTipo(p.type)).append(" ").append(p.var);
+                    if (i < f.params.size() - 1) paramsStr.append(", ");
+                }
+                out.println(mapearTipo(f.retorno) + " " + f.nome + "(" + paramsStr + ");");
+            }
+            out.println();
+
+            // 2. Main [cite: 34, 35]
+            out.println("int main() {");
+            for (VarDecl v : prog.main.vars) {
+                out.println("  " + mapearTipo(v.type) + " " + v.var + ";");
+            }
+            for (Comando c : prog.main.coms) {
+                out.print(traduzirComando(c, "  "));
+            }
+            out.println("  return 0;");
+            out.println("}");
+
+            // 3. Implementação das Funções [cite: 56, 87]
+            for (Fun f : prog.fun) {
+                StringBuilder paramsStr = new StringBuilder();
+                for (int i = 0; i < f.params.size(); i++) {
+                    ParamFormalFun p = f.params.get(i);
+                    paramsStr.append(mapearTipo(p.var)).append(" ").append(p.type);
+                    if (i < f.params.size() - 1) paramsStr.append(", ");
+                }
+                out.println("\n" + mapearTipo(f.retorno) + " " + f.nome + "(" + paramsStr + ") {");
+                for (VarDecl v : f.vars) {
+                    out.println("  " + mapearTipo(v.type) + " " + v.var + ";");
+                }
+                for (Comando c : f.body) {
+                    out.print(traduzirComando(c, "  "));
+                }
+                out.println("}");
+            }
+
+            out.close();
+        } catch (IOException e) {
+            System.err.println("Erro ao gerar arquivo C: " + e.getMessage());
+        }
+    }
+
+    public static String mapearTipo(String tipo) {
+        if (tipo.equals("Float")) return "float";
+        if (tipo.equals("Bool")) return "bool";
+        if (tipo.equals("Void")) return "void";
+        return tipo;
+    }
+
+    public static String traduzirComando(Comando c, String indent) {
+        if (c instanceof CAtribuicao) {
+            CAtribuicao cat = (CAtribuicao) c;
+            return indent + cat.var + " = " + traduzirExpressao(cat.exp) + ";\n";
+        }
+        if (c instanceof CPrint) {
+            return indent + "printf(\"%f\\n\", (float)" + traduzirExpressao(((CPrint)c).exp) + ");\n";
+        }
+        if (c instanceof CReadInput) {
+            return indent + "scanf(\"%f\", &" + ((CReadInput)c).var + ");\n";
+        }
+        if (c instanceof CIf) {
+            CIf cif = (CIf) c;
+            StringBuilder sb = new StringBuilder(indent + "if (" + traduzirExpressao(cif.exp) + ") {\n");
+            for (Comando sub : cif.bloco) sb.append(traduzirComando(sub, indent + "  "));
+            sb.append(indent + "}\n");
+            return sb.toString();
+        }
+        if (c instanceof CWhile) {
+            CWhile cw = (CWhile) c;
+            StringBuilder sb = new StringBuilder(indent + "while (" + traduzirExpressao(cw.exp) + ") {\n");
+            for (Comando sub : cw.bloco) sb.append(traduzirComando(sub, indent + "  "));
+            sb.append(indent + "}\n");
+            return sb.toString();
+        }
+        if (c instanceof CReturn) {
+            return indent + "return " + traduzirExpressao(((CReturn)c).exp) + ";\n";
+        }
+        if (c instanceof CChamadaFun) {
+            CChamadaFun ccf = (CChamadaFun) c;
+            StringBuilder args = new StringBuilder();
+            for (int i = 0; i < ccf.args.size(); i++) {
+                args.append(traduzirExpressao(ccf.args.get(i)));
+                if (i < ccf.args.size() - 1) args.append(", ");
+            }
+            return indent + ccf.fun + "(" + args + ");\n";
+        }
+        return "";
+    }
+
+    public static String traduzirExpressao(Exp e) {
+        if (e instanceof EFloat) return String.valueOf(((EFloat)e).value);
+        if (e instanceof EVar) return ((EVar)e).var;
+        if (e instanceof ETrue) return "true";
+        if (e instanceof EFalse) return "false";
+        if (e instanceof EOpExp) {
+            EOpExp op = (EOpExp) e;
+            return "(" + traduzirExpressao(op.arg1) + " " + op.op + " " + traduzirExpressao(op.arg2) + ")";
+        }
+        if (e instanceof EChamadaFun) {
+            EChamadaFun ecf = (EChamadaFun) e;
+            StringBuilder args = new StringBuilder();
+            for (int i = 0; i < ecf.args.size(); i++) {
+                args.append(traduzirExpressao(ecf.args.get(i)));
+                if (i < ecf.args.size() - 1) args.append(", ");
+            }
+            return ecf.fun + "(" + args + ")";
+        }
+        return "";
+    }
+}
+
+PARSER_END(Lovelace)
+
+SKIP :
+{
+  " " | "\t" | "\n" | "\r"
+}
+/* TOKENS DE PALAVRAS RESERVADAS */
+TOKEN :
+{
+  < MAIN: "main" >
+| < BEGIN: "begin" >
+| < END: "end" >
+| < LET: "let" >
+| < IF: "if" >
+| < WHILE: "while" >
+| < RETURN: "return" >
+| < PRINT: "print" >
+| < READ: "read" >
+| < DEF: "def" >
+| < FLOAT: "Float" >
+| < BOOL: "Bool" >
+| < VOID: "Void" >
+| < TRUE: "true" >
+| < FALSE: "false" >
+}
+
+/* OPERADORES E PONTUAÇÃO */
+TOKEN :
+{
+  < PLUS: "+" >
+| < MINUS: "-" >
+| < MULT: "*" >
+| < DIV: "/" >
+| < AND: "&&" >
+| < OR: "||" >
+| < LT: "<" >
+| < GT: ">" >
+| < EQ: "==" >
+| < ASSIGN: ":" >
+| < SEMICOLON: ";" >
+| < COMMA: "," >
+| < LPAREN: "(" >
+| < RPAREN: ")" >
+}
+
+/* TOKENS COMPLEXOS (IDENTIFICADORES E LITERAIS) */
+TOKEN :
+{
+  < TOKEN_id: <LETRA> (<LETRA_DIGITO>)* (<FINAL_SUB>)* >
+| < TOKEN_numliteral: (<DIGITO>)+ (<FRACAO_OPC>)? (<EXP_OPC>)? >
+| < #LETRA: ["a"-"z", "A"-"Z"] >
+| < #DIGITO: ["0"-"9"] >
+| < #LETRA_DIGITO: <LETRA> | <DIGITO> >
+| < #FINAL_SUB: ("_")+ <LETRA_DIGITO> >
+| < #FRACAO_OPC: "." (<DIGITO>)+ >
+| < #EXP_OPC: "E" (["+", "-"])? (<DIGITO>)+ >
+}
+
+// Regra inicial: LOVELACE -> MAIN FUNC?
+Prog Lovelace() :
+{
+    Main m;
+    ArrayList<Fun> f = new ArrayList<Fun>();
+}
+{
+    m = Main() (f = Func())? <EOF>
+    { return new Prog(m, f); }
+}
+
+// Regra MAIN -> "main" "(" ")" "begin" VARDECL SEQCOMANDOS "end"
+Main Main() :
+{
+    ArrayList<VarDecl> vars;
+    ArrayList<Comando> coms;
+}
+{
+    <MAIN> <LPAREN> <RPAREN> <BEGIN> 
+    vars = VarDecl() 
+    coms = SeqComandos() 
+    <END>
+    { return new Main(vars, coms); }
+}
+
+ArrayList<VarDecl> VarDecl() :
+{
+    ArrayList<VarDecl> vd = new ArrayList<VarDecl>();
+    String t;
+    Token id;
+}
+{
+    (
+        <LET> t = Tipo() id = <TOKEN_id> <SEMICOLON>
+        { vd.add(new VarDecl(t, id.image)); }
+    )*
+    { return vd; }
+}
+
+String Tipo() :
+{ Token t; }
+{
+    (t = <FLOAT> | t = <BOOL> | t = <VOID>)
+    { return t.image; }
+}
+
+ArrayList<Comando> SeqComandos() :
+{
+    ArrayList<Comando> lista = new ArrayList<Comando>();
+    Comando c;
+}
+{
+    (c = Comando() { lista.add(c); })*
+    { return lista; }
+}
+
+Comando Comando() :
+{
+    Token id;
+    Exp e;
+    ArrayList<Comando> bloco;
+    ArrayList<Exp> args = new ArrayList<Exp>(); // Inicializado para evitar erro [cite: 39]
+}
+{
+    LOOKAHEAD(3) id = <TOKEN_id> <ASSIGN> <READ> <LPAREN> <RPAREN> <SEMICOLON> 
+    { return new CReadInput(0, id.image); }
+    
+    | id = <TOKEN_id> (
+        <ASSIGN> e = Exp() <SEMICOLON> { return new CAtribuicao(0, id.image, e); }
+      | <LPAREN> (args = ListaExp())? <RPAREN> <SEMICOLON> { return new CChamadaFun(0, id.image, args); }
+    )
+    | <IF> e = Exp() <BEGIN> bloco = SeqComandos() <END> <SEMICOLON> { return new CIf(0, e, bloco); }
+    | <WHILE> e = Exp() <BEGIN> bloco = SeqComandos() <END> <SEMICOLON> { return new CWhile(0, e, bloco); }
+    | <RETURN> e = Exp() <SEMICOLON> { return new CReturn(0, e); }
+    | <PRINT> e = Exp() <SEMICOLON> { return new CPrint(0, e); }
+}
+
+ArrayList<Fun> Func() :
+{
+    ArrayList<Fun> lista = new ArrayList<Fun>();
+    String t;
+    Token id;
+    ArrayList<ParamFormalFun> p = new ArrayList<ParamFormalFun>(); // Inicializado aqui [cite: 56]
+    ArrayList<VarDecl> v;
+    ArrayList<Comando> c;
+}
+{
+    (
+        <DEF> t = Tipo() id = <TOKEN_id> <LPAREN> (p = ListaArg())? <RPAREN>
+        <BEGIN> v = VarDecl() c = SeqComandos() <END>
+        { lista.add(new Fun(id.image, p, t, v, c)); }
+    )+
+    { return lista; }
+}
+
+// Regra para Expressões baseada na gramática: EXP -> "(" EXP OP EXP ")" | FATOR
+Exp Exp() :
+{
+    Exp e1, e2;
+    Token op;
+}
+{
+    e1 = Fator() { return e1; }
+  | <LPAREN> e1 = Exp() op = Op() e2 = Exp() <RPAREN> 
+    { return new EOpExp(op.image, e1, e2); }
+}
+
+// Regra FATOR -> id | id(LISTAEXP?) | num | true | false
+Exp Fator() :
+{
+    Token t;
+    ArrayList<Exp> args = null;
+}
+{
+    // Cast para float para evitar erro de "lossy conversion"
+    t = <TOKEN_numliteral> { return new EFloat((float)Double.parseDouble(t.image)); }
+  | <TRUE> { return new ETrue(); } 
+  | <FALSE> { return new EFalse(); }
+  | LOOKAHEAD(2) t = <TOKEN_id> <LPAREN> (args = ListaExp())? <RPAREN> 
+    { return new EChamadaFun(t.image, args); } // Verifique se esta classe também pede int no início
+  | t = <TOKEN_id> { return new EVar(t.image); }
+}
+
+// Regra OP -> "+" | "-" | "*" | "/" | "&&" | "||" | "<" | ">" | "=="
+Token Op() :
+{ Token t; }
+{
+    (t = <PLUS> | t = <MINUS> | t = <MULT> | t = <DIV> | t = <AND> | t = <OR> | t = <LT> | t = <GT> | t = <EQ>)
+    { return t; }
+}
+
+// Regra LISTAEXP -> EXP | LISTAEXP "," EXP
+ArrayList<Exp> ListaExp() :
+{
+    ArrayList<Exp> lista = new ArrayList<Exp>();
+    Exp e;
+}
+{
+    e = Exp() { lista.add(e); }
+    ( <COMMA> e = Exp() { lista.add(e); } )*
+    { return lista; }
+}
+
+// Regra LISTAARG -> TIPO TOKEN_id | LISTAARG "," TIPO TOKEN_id
+ArrayList<ParamFormalFun> ListaArg() :
+{
+    ArrayList<ParamFormalFun> lista = new ArrayList<ParamFormalFun>();
+    String t;
+    Token id;
+}
+{
+    t = Tipo() id = <TOKEN_id> { lista.add(new ParamFormalFun(id.image, t)); }
+    ( <COMMA> t = Tipo() id = <TOKEN_id> { lista.add(new ParamFormalFun(id.image, t)); } )*
+    { return lista; }
+}

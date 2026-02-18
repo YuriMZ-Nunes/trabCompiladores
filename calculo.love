@@ -1,0 +1,27 @@
+main() begin
+    let Float base;
+    let Float exp;
+    let Float resultado;
+
+    base : 2.0;
+    exp : 10.0;
+
+    resultado : potencia(base, exp);
+
+    print resultado;
+end
+
+def Float potencia(Float b, Float e) begin
+    let Float res;
+    let Float cont;
+
+    res : 1.0;
+    cont : 0.0;
+
+    while (cont < e) begin
+        res : (res * b);
+        cont : (cont + 1.0);
+    end;
+
+    return res;
+end

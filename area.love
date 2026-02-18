@@ -1,0 +1,16 @@
+main() begin
+    let Float raio;
+    let Float area;
+    let Bool eGrande;
+
+    raio : read();
+
+    area : (3.14 * (raio * raio));
+
+    print area;
+
+    if (area > 100.0) begin
+        eGrande : true;
+        print eGrande;
+    end;
+end
